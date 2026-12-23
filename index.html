@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Русские шашки — онлайн в Telegram</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='42' fill='%23229ED9'/%3E%3Ccircle cx='50' cy='50' r='26' fill='white'/%3E%3C/svg%3E">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --tg-theme-bg-color:#ffffff; --tg-theme-text-color:#222222; --tg-theme-hint-color:#999999;
+    --tg-theme-link-color:#2481cc; --tg-theme-button-color:#2481cc; --tg-theme-button-text-color:#ffffff;
+    --tg-theme-secondary-bg-color:#f1f1f1; --tg-theme-destructive-text-color:#cc0000;
+    --board-light:#EEEED2; --board-dark:#769656; --accent:#FFD166;
+  }
+  *{ -webkit-tap-highlight-color:transparent; }
+  html,body{ height:100%; }
+  body{ margin:0; background:var(--tg-theme-bg-color); color:var(--tg-theme-text-color); font-family:'Manrope',system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif; overscroll-behavior:none; }
+  .hint-color{ color:var(--tg-theme-hint-color); }
+  .secondary-bg{ background:var(--tg-theme-secondary-bg-color); }
+  .app{ max-width:480px; margin:0 auto; padding:14px 14px 28px; }
+  .icon-box{ width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color);box-shadow:0 6px 16px rgba(0,0,0,.18);flex-shrink:0; }
+  .icon-btn{ width:40px;height:40px;border-radius:12px;border:none;cursor:pointer;background:var(--tg-theme-secondary-bg-color);color:var(--tg-theme-text-color);display:flex;align-items:center;justify-content:center;transition:transform .12s;flex-shrink:0; }
+  .icon-btn:active{ transform:scale(.94); }
+
+  .lobby-card{ background:var(--tg-theme-secondary-bg-color); border-radius:24px; padding:20px; box-shadow:0 12px 30px rgba(0,0,0,.10); }
+  .code-input{
+    width:110px; text-align:center; font-family:inherit; font-weight:800; font-size:20px; letter-spacing:6px;
+    padding:12px 8px; border-radius:16px; border:2px solid var(--tg-theme-hint-color); outline:none;
+    background:var(--tg-theme-bg-color); color:var(--tg-theme-text-color);
+  }
+  .code-input:focus{ border-color:var(--tg-theme-button-color); }
+  .divider{ display:flex; align-items:center; gap:10px; margin:16px 0; color:var(--tg-theme-hint-color); font-size:12px; font-weight:800; }
+  .divider::before,.divider::after{ content:""; flex:1; height:1px; background:var(--tg-theme-hint-color); opacity:.4; }
+
+  .room-bar{ background:var(--tg-theme-secondary-bg-color); border-radius:18px; padding:12px; margin-bottom:12px; box-shadow:0 6px 18px rgba(0,0,0,.08); }
+  .conn-dot{ width:10px;height:10px;border-radius:9999px;flex-shrink:0; background:#9CA3AF; }
+  .conn-dot.online{ background:#22C55E; box-shadow:0 0 0 3px rgba(34,197,94,.25); }
+  .conn-dot.waiting{ background:#F59E0B; box-shadow:0 0 0 3px rgba(245,158,11,.25); }
+  .conn-dot.offline{ background:#EF4444; box-shadow:0 0 0 3px rgba(239,68,68,.22); }
+
+  .player-card{ background:var(--tg-theme-secondary-bg-color); border:2px solid transparent; border-radius:18px; padding:12px 12px 10px; transition:border-color .2s, box-shadow .2s; }
+  .player-card.active{ border-color:var(--tg-theme-button-color); box-shadow:0 8px 20px rgba(0,0,0,.10); }
+  .mini-piece{ width:28px;height:28px;border-radius:9999px;flex-shrink:0;box-shadow:0 2px 6px rgba(0,0,0,.25), inset 0 -2px 4px rgba(0,0,0,.18); }
+  .mini-white{ background:radial-gradient(circle at 35% 30%, #fff, #e6e6e6 65%, #c9c9c9); border:1px solid #bdbdbd; }
+  .mini-black{ background:radial-gradient(circle at 35% 30%, #5c5c5c, #2b2b2b 65%, #0f0f0f); border:1px solid #000; }
+  .turn-badge{ font-size:11px;font-weight:800;padding:4px 8px;border-radius:9999px;background:rgba(0,0,0,.08);opacity:0;transform:translateY(2px);transition:all .2s; }
+  .player-card.active .turn-badge{ opacity:1;transform:translateY(0);background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color); }
+  .captured-row{ display:flex;flex-wrap:wrap;gap:3px;margin-top:6px;min-height:10px; }
+  .captured-dot{ width:10px;height:10px;border-radius:9999px;box-shadow:0 1px 3px rgba(0,0,0,.3); }
+  .captured-dot.w{ background:radial-gradient(circle at 35% 30%, #fff, #d9d9d9); border:1px solid #aaa; }
+  .captured-dot.b{ background:radial-gradient(circle at 35% 30%, #555, #111); border:1px solid #000; }
+
+  .status-bar{ display:flex;align-items:center;gap:10px;background:var(--tg-theme-secondary-bg-color);border-radius:16px;padding:10px 14px;margin-bottom:12px; }
+  .status-icon{ width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color); }
+  .status-bar.danger .status-icon{ background:#DC2626;color:#fff; }
+  .status-bar.success .status-icon{ background:#16A34A;color:#fff; }
+
+  .board-wrap{ background:var(--tg-theme-secondary-bg-color); border-radius:22px; padding:10px; box-shadow:0 12px 30px rgba(0,0,0,.14); }
+  .board{ display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1/1;border-radius:14px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);user-select:none; }
+  .cell{ position:relative;aspect-ratio:1/1;border:none;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s, box-shadow .15s; }
+  .cell-light{ background:var(--board-light); } .cell-dark{ background:var(--board-dark); }
+  .cell-light.cell-selected{ background:#F7E08A;box-shadow:inset 0 0 0 3px #EAB308; }
+  .cell-dark.cell-selected{ background:#9DB45C;box-shadow:inset 0 0 0 3px #FFD166; }
+  .cell-light.cell-last{ background:#EDE9A8; } .cell-dark.cell-last{ background:#8AA85E; }
+  .coord{ position:absolute;font-size:9px;font-weight:800;line-height:1;pointer-events:none;opacity:.85; }
+  .coord-rank{ top:3px;left:4px; } .coord-file{ bottom:3px;right:4px; }
+  .cell-dark .coord{ color:var(--board-light); } .cell-light .coord{ color:var(--board-dark); }
+
+  .piece{ width:80%;height:80%;border-radius:9999px;position:relative;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,.38), inset 0 -3px 6px rgba(0,0,0,.22), inset 0 2px 3px rgba(255,255,255,.35);transition:transform .15s, box-shadow .15s, opacity .2s;animation:pieceIn .22s ease both;pointer-events:none; }
+  @keyframes pieceIn{ from{ transform:scale(.82);opacity:.4; } to{ transform:scale(1);opacity:1; } }
+  .piece-white{ background:radial-gradient(circle at 35% 30%, #ffffff, #ececec 58%, #c8c8c8);border:1px solid #a8a8a8;color:#9A7B1E; }
+  .piece-black{ background:radial-gradient(circle at 35% 30%, #666666, #2e2e2e 58%, #0d0d0d);border:1px solid #000;color:#F2C94C; }
+  .piece-ring{ position:absolute;inset:17%;border-radius:9999px;border:2px solid rgba(0,0,0,.14);pointer-events:none; }
+  .piece-black .piece-ring{ border-color:rgba(255,255,255,.22); }
+  .piece-selected{ transform:scale(1.10);box-shadow:0 0 0 3px var(--accent), 0 10px 18px rgba(0,0,0,.45);z-index:2; }
+  .piece-must{ animation:mustPulse 1.5s ease-in-out infinite; }
+  @keyframes mustPulse{ 0%,100%{ box-shadow:0 0 0 2px rgba(220,38,38,.75), 0 4px 10px rgba(0,0,0,.38);} 50%{ box-shadow:0 0 0 5px rgba(220,38,38,.35), 0 4px 10px rgba(0,0,0,.38);} }
+  .piece-pending{ opacity:.32;filter:grayscale(.7); }
+  .crown{ width:52%;height:52%;display:flex;align-items:center;justify-content:center;pointer-events:none; } .crown svg{ width:100%;height:100%; }
+  .hint{ position:absolute;border-radius:9999px;pointer-events:none; }
+  .hint-move{ width:30%;height:30%;background:rgba(15,45,15,.38);box-shadow:inset 0 0 0 2px rgba(255,255,255,.25); }
+  .hint-capture{ width:88%;height:88%;border:4px solid rgba(220,38,38,.92);background:rgba(220,38,38,.10);animation:capturePulse 1.2s ease-in-out infinite; }
+  @keyframes capturePulse{ 0%,100%{ transform:scale(1);} 50%{ transform:scale(1.06);} }
+
+  .btn{ display:flex;align-items:center;justify-content:center;gap:8px;border:none;cursor:pointer;font-family:inherit;font-weight:800;font-size:14px;border-radius:16px;padding:14px 12px;transition:transform .12s, opacity .12s;min-height:50px; }
+  .btn:active{ transform:scale(.97); }
+  .btn-primary{ background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color);box-shadow:0 8px 18px rgba(0,0,0,.16); }
+  .btn-secondary{ background:var(--tg-theme-secondary-bg-color);color:var(--tg-theme-text-color); }
+  .btn-ghost{ background:transparent;color:var(--tg-theme-text-color);border:1.5px solid var(--tg-theme-hint-color);opacity:.9; }
+  .btn:disabled{ opacity:.45;pointer-events:none; }
+
+  .move-log{ display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none; } .move-log::-webkit-scrollbar{ display:none; }
+  .move-chip{ flex-shrink:0;font-size:12px;font-weight:700;padding:5px 9px;border-radius:9999px;background:var(--tg-theme-secondary-bg-color);color:var(--tg-theme-text-color); }
+  .move-chip:last-child{ background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color); }
+
+  .modal{ position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.55);backdrop-filter:blur(4px); }
+  .modal.hidden{ display:none; }
+  .modal-card{ width:100%;max-width:380px;border-radius:22px;padding:22px;background:var(--tg-theme-bg-color);color:var(--tg-theme-text-color);box-shadow:0 24px 60px rgba(0,0,0,.35);animation:modalIn .22s ease both; }
+  @keyframes modalIn{ from{ transform:translateY(12px) scale(.97);opacity:0;} to{ transform:translateY(0) scale(1);opacity:1;} }
+  .toast{ position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(16px);z-index:60;max-width:88vw;text-align:center;background:#111827;color:#fff;font-size:13px;font-weight:700;padding:11px 16px;border-radius:9999px;box-shadow:0 12px 30px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:all .25s; }
+  .toast.show{ opacity:1;transform:translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="flex items-center justify-between mb-4">
+    <div class="flex items-center gap-3">
+      <div class="icon-box"><i data-lucide="crown" class="w-6 h-6"></i></div>
+      <div>
+        <h1 class="text-[19px] leading-tight font-extrabold tracking-tight">Русские шашки</h1>
+        <p class="text-[12px] hint-color font-semibold">Онлайн вдвоём • MQTT • без бэкенда</p>
+      </div>
+    </div>
+    <div class="flex gap-2">
+      <button id="flipBtn" class="icon-btn" aria-label="Перевернуть доску" title="Перевернуть доску"><i data-lucide="repeat" class="w-5 h-5"></i></button>
+      <button id="rulesBtn" class="icon-btn" aria-label="Правила" title="Правила"><i data-lucide="info" class="w-5 h-5"></i></button>
+    </div>
+  </header>
+
+  <!-- ===== LOBBY ===== -->
+  <section id="lobby">
+    <div class="lobby-card">
+      <div class="flex items-center gap-3 mb-1">
+        <div class="icon-box" style="width:52px;height:52px;border-radius:16px"><i data-lucide="users" class="w-7 h-7"></i></div>
+        <div>
+          <h2 class="text-[18px] font-extrabold leading-tight">Онлайн-партия</h2>
+          <p class="text-[12px] hint-color font-semibold">Играйте из одного чата Telegram</p>
+        </div>
+      </div>
+      <p class="text-[13px] font-semibold opacity-80 leading-relaxed mb-4">Создайте комнату и отправьте ссылку сопернику — или введите его код. Соединение идёт через бесплатный MQTT-брокер EMQX, регистрация не нужна.</p>
+
+      <button id="createBtn" class="btn btn-primary w-full">
+        <i data-lucide="plus" class="w-5 h-5"></i>
+        <span class="text-left leading-tight">Создать игру<br><span class="text-[11px] opacity-80 font-bold">Вы будете играть белыми</span></span>
+      </button>
+
+      <div class="divider">ИЛИ</div>
+
+      <label for="joinCodeInput" class="text-[12px] font-extrabold hint-color block mb-2">ВОЙТИ ПО КОДУ</label>
+      <div class="flex gap-2">
+        <input id="joinCodeInput" class="code-input" type="text" inputmode="numeric" autocomplete="off" placeholder="0000" maxlength="4">
+        <button id="joinBtn" class="btn btn-secondary flex-1"><i data-lucide="log-in" class="w-5 h-5"></i> За чёрных</button>
+      </div>
+
+      <button id="offlineBtn" class="btn btn-ghost w-full mt-4"><i data-lucide="smartphone" class="w-5 h-5"></i> Играть на одном устройстве</button>
+
+      <p class="text-[11px] hint-color font-semibold mt-4 leading-relaxed">Топик комнаты: <code>tg-checkers-room-XXXX</code> • Брокер: <code>wss://broker.emqx.io:8084/mqtt</code> • Доска сохраняется с <code>retain: true</code> и не сбрасывается при переподключении.</p>
+    </div>
+  </section>
+
+  <!-- ===== GAME ===== -->
+  <section id="gameSection" class="hidden">
+
+    <div id="roomBar" class="room-bar hidden">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-[14px] font-extrabold leading-tight">Комната <span id="roomCodeLabel">0000</span> • Вы: <span id="myColorLabel">Белые</span></div>
+          <div class="flex items-center gap-2 mt-1.5">
+            <span id="connDot" class="conn-dot offline"></span>
+            <span id="connText" class="text-[12px] font-bold hint-color">Подключение к брокеру...</span>
+          </div>
+        </div>
+        <button id="leaveBtn" class="icon-btn" title="Покинуть комнату" aria-label="Покинуть комнату"><i data-lucide="log-out" class="w-5 h-5"></i></button>
+      </div>
+      <div class="flex gap-2 mt-3">
+        <button id="inviteBtn" class="btn btn-primary flex-1" style="min-height:44px;padding:10px 12px;font-size:13px"><i data-lucide="send" class="w-4 h-4"></i> Пригласить в чат</button>
+        <button id="copyCodeBtn" class="btn btn-secondary" style="min-height:44px;padding:10px 14px;font-size:13px"><i data-lucide="copy" class="w-4 h-4"></i> Код</button>
+      </div>
+    </div>
+
+    <section class="grid grid-cols-2 gap-3 mb-3">
+      <div id="cardWhite" class="player-card active">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="mini-piece mini-white"></span>
+            <div class="min-w-0"><div class="font-extrabold text-sm leading-tight">Белые</div><div class="text-[11px] hint-color font-semibold" id="whiteSub">Игрок 1</div></div>
+          </div>
+          <span class="turn-badge">Ходит</span>
+        </div>
+        <div class="mt-2 flex justify-between text-[12px] font-semibold opacity-90"><span>На доске: <b id="whiteLeft">12</b></span><span>Сбито: <b id="capW">0</b></span></div>
+        <div class="captured-row" id="capWDots"></div>
+      </div>
+      <div id="cardBlack" class="player-card">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="mini-piece mini-black"></span>
+            <div class="min-w-0"><div class="font-extrabold text-sm leading-tight">Чёрные</div><div class="text-[11px] hint-color font-semibold" id="blackSub">Игрок 2</div></div>
+          </div>
+          <span class="turn-badge">Ходит</span>
+        </div>
+        <div class="mt-2 flex justify-between text-[12px] font-semibold opacity-90"><span>На доске: <b id="blackLeft">12</b></span><span>Сбито: <b id="capB">0</b></span></div>
+        <div class="captured-row" id="capBDots"></div>
+      </div>
+    </section>
+
+    <div id="statusBar" class="status-bar">
+      <div class="status-icon" id="statusIcon"><i data-lucide="zap" class="w-5 h-5"></i></div>
+      <div class="min-w-0">
+        <div id="statusTitle" class="font-extrabold text-[15px] leading-tight">Ход белых</div>
+        <div id="statusSub" class="text-[12px] hint-color font-semibold leading-tight">Выберите шашку</div>
+      </div>
+    </div>
+
+    <main class="board-wrap"><div id="board" class="board" role="grid" aria-label="Шашечная доска 8 на 8"></div></main>
+
+    <div class="flex items-center gap-2 mt-3">
+      <span class="text-[12px] font-bold hint-color flex-shrink-0">История:</span>
+      <div id="moveLog" class="move-log"><span class="text-[12px] hint-color font-semibold">Пока пусто</span></div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3 mt-4">
+      <button id="restartBtn" class="btn btn-secondary"><i data-lucide="rotate-ccw" class="w-5 h-5"></i> Начать заново</button>
+      <button id="shareBtn" class="btn btn-primary"><i data-lucide="send" class="w-5 h-5"></i> Поделиться в чат</button>
+      <button id="undoBtn" class="btn btn-ghost"><i data-lucide="undo-2" class="w-5 h-5"></i> Отменить ход</button>
+      <button id="flipBtn2" class="btn btn-ghost"><i data-lucide="arrow-up-down" class="w-5 h-5"></i> Перевернуть</button>
+    </div>
+
+    <p id="footerHint" class="text-center text-[12px] hint-color font-semibold mt-4 leading-relaxed">Ходы передаются через MQTT. Не закрывайте вкладку во время партии.</p>
+  </section>
+</div>
+
+<div id="confirmModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="flex items-center gap-3 mb-2">
+      <div class="icon-box" style="background:#DC2626;color:#fff"><i data-lucide="rotate-ccw" class="w-6 h-6"></i></div>
+      <h2 class="text-lg font-extrabold">Начать заново?</h2>
+    </div>
+    <p id="confirmText" class="text-sm hint-color font-semibold mb-5">Текущая партия будет сброшена, все шашки вернутся на стартовые позиции.</p>
+    <div class="grid grid-cols-2 gap-3">
+      <button id="confirmCancel" class="btn btn-secondary">Отмена</button>
+      <button id="confirmOk" class="btn btn-primary" style="background:#DC2626;color:#fff">Да, заново</button>
+    </div>
+  </div>
+</div>
+
+<div id="gameOverModal" class="modal hidden">
+  <div class="modal-card text-center">
+    <div class="mx-auto mb-3 flex items-center justify-center" style="width:64px;height:64px;border-radius:20px;background:#F59E0B;color:#fff"><i data-lucide="trophy" class="w-8 h-8"></i></div>
+    <h2 id="winnerTitle" class="text-xl font-extrabold mb-1">Победа белых!</h2>
+    <p id="winnerSub" class="text-sm hint-color font-semibold mb-4">Партия завершена</p>
+    <div class="secondary-bg rounded-2xl p-3 mb-5 grid grid-cols-2 gap-2 text-sm font-bold">
+      <div>Белые<br><span id="finalWhite" class="text-lg">12</span></div>
+      <div>Чёрные<br><span id="finalBlack" class="text-lg">12</span></div>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <button id="overShare" class="btn btn-primary"><i data-lucide="send" class="w-5 h-5"></i> В чат</button>
+      <button id="overRestart" class="btn btn-secondary"><i data-lucide="rotate-ccw" class="w-5 h-5"></i> Ещё раз</button>
+    </div>
+  </div>
+</div>
+
+<div id="rulesModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="text-lg font-extrabold flex items-center gap-2"><i data-lucide="book-open" class="w-5 h-5"></i> Правила</h2>
+      <button id="rulesClose" class="icon-btn"><i data-lucide="x" class="w-5 h-5"></i></button>
+    </div>
+    <ul class="text-sm font-semibold space-y-2 leading-relaxed" style="list-style:disc;padding-left:18px">
+      <li>Доска 8×8, по 12 шашек. Белые ходят первыми.</li>
+      <li>Обычная шашка ходит вперёд по диагонали на 1 клетку.</li>
+      <li>Бить можно вперёд и назад через одну клетку.</li>
+      <li>Если есть взятие — ходить можно только им (обязательно).</li>
+      <li>Серийное взятие: после боя, если можно бить дальше той же шашкой, ход не переходит.</li>
+      <li>Дойдя до последней горизонтали, шашка становится дамкой и может продолжить бой уже как дамка.</li>
+      <li>Дамка ходит и бьёт на любое число клеток по диагонали, в любую сторону.</li>
+      <li>Победа — у соперника нет шашек или нет легальных ходов.</li>
+      <li>В онлайн-режиме вы двигаете только свои шашки и только в свой ход.</li>
+    </ul>
+    <button id="rulesOk" class="btn btn-primary w-full mt-5">Понятно</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ===== CONFIG: замените на username вашего бота без @ ===== */
+  var BOT_USERNAME = 'YOUR_BOT_USERNAME';
+  var BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+
+  /* ===== Telegram WebApp ===== */
+  var tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+  if (tg) {
+    try { tg.ready(); } catch(e){}
+    try { tg.expand(); } catch(e){}
+    try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch(e){}
+    try { if (tg.setHeaderColor && tg.themeParams && tg.themeParams.bg_color) tg.setHeaderColor(tg.themeParams.bg_color); } catch(e){}
+    try { if (tg.setBackgroundColor && tg.themeParams && tg.themeParams.bg_color) tg.setBackgroundColor(tg.themeParams.bg_color); } catch(e){}
+  }
+  function applyTheme(){
+    if (!tg || !tg.themeParams) return;
+    var p = tg.themeParams;
+    var map = { bg_color:'--tg-theme-bg-color', text_color:'--tg-theme-text-color', hint_color:'--tg-theme-hint-color', link_color:'--tg-theme-link-color', button_color:'--tg-theme-button-color', button_text_color:'--tg-theme-button-text-color', secondary_bg_color:'--tg-theme-secondary-bg-color', destructive_text_color:'--tg-theme-destructive-text-color' };
+    Object.keys(map).forEach(function(k){ if (p[k]) document.documentElement.style.setProperty(map[k], p[k]); });
+    try { if (p.bg_color && tg.setHeaderColor) tg.setHeaderColor(p.bg_color); } catch(e){}
+    try { if (p.bg_color && tg.setBackgroundColor) tg.setBackgroundColor(p.bg_color); } catch(e){}
+  }
+  applyTheme();
+  if (tg && tg.onEvent) { try { tg.onEvent('themeChanged', applyTheme); } catch(e){} }
+
+  function hapticLight(){ try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light'); } catch(e){} }
+  function hapticMedium(){ try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium'); } catch(e){} }
+  function hapticError(){ try { if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error'); } catch(e){} }
+  function hapticSuccess(){ try { if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success'); } catch(e){} }
+
+  /* ===== Constants & State ===== */
+  var EMPTY=0, WM=1, BM=2, WK=3, BK=4;
+  var FILES='abcdefgh';
+  var SAVE_KEY='russian-checkers-tg-v2';
+
+  var boardState=[], turn='w', selected=null, selectedMoves=[], lockedPiece=null, pendingCaptures=[];
+  var capturedByWhite=0, capturedByBlack=0, historyStack=[], lastMove=null, gameOver=false, winner=null, flipped=false, moveLog=[];
+
+  /* Online / MQTT state */
+  var onlineMode=false, myColor=null, roomCode=null;
+  var client=null, clientId=null;
+  var stateTopic=null, presenceTopicW=null, presenceTopicB=null;
+  var opponentOnline=false, lastPresenceTs=0, firstConnect=true;
+  var presenceTimer=null, presenceCheckTimer=null, connState='offline';
+
+  var boardEl=document.getElementById('board');
+  var lobbyEl=document.getElementById('lobby');
+  var gameSectionEl=document.getElementById('gameSection');
+  var roomBarEl=document.getElementById('roomBar');
+  var statusBar=document.getElementById('statusBar'), statusTitle=document.getElementById('statusTitle'), statusSub=document.getElementById('statusSub'), statusIcon=document.getElementById('statusIcon');
+  var cardWhite=document.getElementById('cardWhite'), cardBlack=document.getElementById('cardBlack');
+  var whiteLeftEl=document.getElementById('whiteLeft'), blackLeftEl=document.getElementById('blackLeft');
+  var capWEl=document.getElementById('capW'), capBEl=document.getElementById('capB');
+  var capWDots=document.getElementById('capWDots'), capBDots=document.getElementById('capBDots');
+  var moveLogEl=document.getElementById('moveLog'), undoBtn=document.getElementById('undoBtn');
+  var toastEl=document.getElementById('toast'), toastTimer=null;
+  var connDot=document.getElementById('connDot'), connText=document.getElementById('connText');
+  var roomCodeLabel=document.getElementById('roomCodeLabel'), myColorLabel=document.getElementById('myColorLabel');
+  var footerHint=document.getElementById('footerHint');
+  var joinCodeInput=document.getElementById('joinCodeInput');
+
+  var CROWN_SVG='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3.2l2.3 4.7 4.9-1.5-1.3 8.1H6.1L4.8 6.4l4.9 1.5L12 3.2z"/><rect x="6" y="16.2" width="12" height="2.3" rx="1.1"/></svg>';
+
+  /* ===== Helpers ===== */
+  function owner(p){ return (p===WM||p===WK)?'w':(p===BM||p===BK)?'b':null; }
+  function isKing(p){ return p===WK||p===BK; }
+  function isMan(p){ return p===WM||p===BM; }
+  function opponent(c){ return c==='w'?'b':'w'; }
+  function inB(r,c){ return r>=0&&r<8&&c>=0&&c<8; }
+  function key(r,c){ return r+','+c; }
+  function sq(r,c){ return FILES[c]+(8-r); }
+  function countPieces(color){ var n=0; for(var r=0;r<8;r++) for(var c=0;c<8;c++) if(owner(boardState[r][c])===color) n++; return n; }
+  function showToast(msg){ toastEl.textContent=msg; toastEl.classList.add('show'); if(toastTimer) clearTimeout(toastTimer); toastTimer=setTimeout(function(){ toastEl.classList.remove('show'); },2400); }
+  function generateCode(){ return String(Math.floor(1000+Math.random()*9000)); }
+  function normalizeCode(raw){
+    if(!raw) return null;
+    var s=String(raw).trim();
+    var m=s.match(/\d{4}/); if(m) return m[0];
+    var digits=s.replace(/\D/g,''); if(digits.length===4) return digits;
+    return null;
+  }
+  function getStartParam(){
+    try{ if(tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) return tg.initDataUnsafe.start_param; }catch(e){}
+    try{
+      var params=new URLSearchParams(location.search);
+      return params.get('room')||params.get('code')||params.get('startapp')||null;
+    }catch(e){ return null; }
+  }
+  function copyToClipboard(text, okMsg){
+    function done(){ showToast(okMsg||'Скопировано в буфер обмена'); }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done).catch(function(){ fallbackCopy(text); done(); });
+    } else { fallbackCopy(text); done(); }
+  }
+  function fallbackCopy(text){
+    try{
+      var ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+    }catch(e){}
+  }
+
+  /* ===== Move generation (Russian rules) ===== */
+  function getCaptureMovesForPiece(r,c,capturedSet){
+    var piece=boardState[r][c]; if(!piece) return [];
+    var color=owner(piece), opp=opponent(color), moves=[];
+    var dirs=[[-1,-1],[-1,1],[1,-1],[1,1]];
+    if(isMan(piece)){
+      for(var i=0;i<dirs.length;i++){
+        var dr=dirs[i][0], dc=dirs[i][1], mr=r+dr, mc=c+dc, lr=r+2*dr, lc=c+2*dc;
+        if(!inB(lr,lc)||!inB(mr,mc)) continue;
+        if(boardState[lr][lc]!==EMPTY) continue;
+        if(capturedSet && capturedSet.has(key(mr,mc))) continue;
+        var mid=boardState[mr][mc];
+        if(mid && owner(mid)===opp) moves.push({from:{r:r,c:c},to:{r:lr,c:lc},captured:{r:mr,c:mc}});
+      }
+    } else {
+      for(var d=0;d<dirs.length;d++){
+        var ddr=dirs[d][0], ddc=dirs[d][1], enemy=null, step=1;
+        while(true){
+          var nr=r+step*ddr, nc=c+step*ddc;
+          if(!inB(nr,nc)) break;
+          var cell=boardState[nr][nc];
+          if(cell===EMPTY){ if(enemy) moves.push({from:{r:r,c:c},to:{r:nr,c:nc},captured:{r:enemy.r,c:enemy.c}}); step++; continue; }
+          if(capturedSet && capturedSet.has(key(nr,nc))) break;
+          if(owner(cell)===color) break;
+          if(owner(cell)===opp){ if(enemy) break; enemy={r:nr,c:nc}; step++; continue; }
+          break;
+        }
+      }
+    }
+    return moves;
+  }
+  function getNormalMovesForPiece(r,c){
+    var piece=boardState[r][c]; if(!piece) return [];
+    var color=owner(piece), moves=[];
+    if(isMan(piece)){
+      var dr=(color==='w')?-1:1;
+      [-1,1].forEach(function(dc){ var nr=r+dr,nc=c+dc; if(inB(nr,nc)&&boardState[nr][nc]===EMPTY) moves.push({from:{r:r,c:c},to:{r:nr,c:nc},captured:null}); });
+    } else {
+      var dirs=[[-1,-1],[-1,1],[1,-1],[1,1]];
+      dirs.forEach(function(dir){ var step=1; while(true){ var nr=r+step*dir[0],nc=c+step*dir[1]; if(!inB(nr,nc)) break; if(boardState[nr][nc]!==EMPTY) break; moves.push({from:{r:r,c:c},to:{r:nr,c:nc},captured:null}); step++; } });
+    }
+    return moves;
+  }
+  function getAllCaptures(color){ var res=[]; for(var r=0;r<8;r++) for(var c=0;c<8;c++){ var p=boardState[r][c]; if(p&&owner(p)===color) res=res.concat(getCaptureMovesForPiece(r,c,new Set())); } return res; }
+  function getAllMoves(color){ var caps=getAllCaptures(color); if(caps.length) return caps; var res=[]; for(var r=0;r<8;r++) for(var c=0;c<8;c++){ var p=boardState[r][c]; if(p&&owner(p)===color) res=res.concat(getNormalMovesForPiece(r,c)); } return res; }
+  function hasCapture(color){ return getAllCaptures(color).length>0; }
+
+  /* ===== Game flow ===== */
+  function snapshot(){ return JSON.parse(JSON.stringify({boardState:boardState,turn:turn,capturedByWhite:capturedByWhite,capturedByBlack:capturedByBlack,pendingCaptures:pendingCaptures,lockedPiece:lockedPiece,lastMove:lastMove,moveLog:moveLog,gameOver:gameOver,winner:winner})); }
+  function restore(s){
+    boardState=s.boardState; turn=s.turn; capturedByWhite=s.capturedByWhite; capturedByBlack=s.capturedByBlack;
+    pendingCaptures=s.pendingCaptures; lockedPiece=s.lockedPiece; lastMove=s.lastMove; moveLog=s.moveLog; gameOver=s.gameOver; winner=s.winner;
+    if(lockedPiece){ selected={r:lockedPiece.r,c:lockedPiece.c}; selectedMoves=getCaptureMovesForPiece(lockedPiece.r,lockedPiece.c,new Set(pendingCaptures.map(function(p){return key(p.r,p.c);}))); }
+    else { selected=null; selectedMoves=[]; }
+  }
+  function initGame(){
+    boardState=Array.from({length:8},function(){ return Array(8).fill(EMPTY); });
+    for(var r=0;r<3;r++) for(var c=0;c<8;c++) if((r+c)%2===1) boardState[r][c]=BM;
+    for(var r2=5;r2<8;r2++) for(var c2=0;c2<8;c2++) if((r2+c2)%2===1) boardState[r2][c2]=WM;
+    turn='w'; selected=null; selectedMoves=[]; lockedPiece=null; pendingCaptures=[];
+    capturedByWhite=0; capturedByBlack=0; historyStack=[]; lastMove=null; gameOver=false; winner=null; moveLog=[];
+    saveGame(); renderAll();
+  }
+  function promoteIfNeeded(r,c){ var p=boardState[r][c]; if(p===WM&&r===0) boardState[r][c]=WK; if(p===BM&&r===7) boardState[r][c]=BK; }
+
+  function applyMove(move){
+    historyStack.push(snapshot());
+    var from=move.from, to=move.to, piece=boardState[from.r][from.c];
+    boardState[from.r][from.c]=EMPTY; boardState[to.r][to.c]=piece; promoteIfNeeded(to.r,to.c);
+    var promoted=boardState[to.r][to.c]!==piece;
+    moveLog.push(sq(from.r,from.c)+(move.captured?'x':'-')+sq(to.r,to.c)+(promoted?'=D':''));
+    lastMove={from:{r:from.r,c:from.c},to:{r:to.r,c:to.c},captured:move.captured?{r:move.captured.r,c:move.captured.c}:null};
+
+    if(move.captured){
+      pendingCaptures.push({r:move.captured.r,c:move.captured.c});
+      if(turn==='w') capturedByWhite++; else capturedByBlack++;
+      hapticMedium();
+      var capturedSet=new Set(pendingCaptures.map(function(p){return key(p.r,p.c);}));
+      var further=getCaptureMovesForPiece(to.r,to.c,capturedSet);
+      if(further.length>0){
+        lockedPiece={r:to.r,c:to.c}; selected={r:to.r,c:to.c}; selectedMoves=further;
+        saveGame(); renderAll(); publishState();
+        showToast('Серийное взятие: продолжайте бить той же шашкой');
+        return;
+      } else {
+        pendingCaptures.forEach(function(p){ boardState[p.r][p.c]=EMPTY; });
+        pendingCaptures=[]; lockedPiece=null; selected=null; selectedMoves=[]; endTurn();
+      }
+    } else {
+      hapticLight(); selected=null; selectedMoves=[]; endTurn();
+    }
+    saveGame(); renderAll(); publishState();
+    if(gameOver) setTimeout(showGameOver,400);
+  }
+  function endTurn(){
+    turn=opponent(turn);
+    if(countPieces(turn)===0){ gameOver=true; winner=opponent(turn); }
+    else if(getAllMoves(turn).length===0){ gameOver=true; winner=opponent(turn); }
+    else { gameOver=false; winner=null; }
+    if(gameOver) hapticSuccess();
+  }
+  function undo(){
+    if(!historyStack.length){ showToast('Нечего отменять'); return; }
+    restore(historyStack.pop());
+    saveGame(); renderAll(); publishState(); hapticLight();
+    showToast(onlineMode ? 'Ход отменён у обоих игроков' : 'Ход отменён');
+  }
+  function onCellClick(r,c){
+    if(gameOver) return;
+    if(onlineMode && myColor){
+      if(turn!==myColor){ hapticError(); showToast('Ход соперника — подождите'); return; }
+      if(lockedPiece){
+        var lp=boardState[lockedPiece.r][lockedPiece.c];
+        if(owner(lp)!==myColor){ hapticError(); showToast('Ход соперника — подождите'); return; }
+      }
+    }
+    if(lockedPiece){
+      var mv=selectedMoves.find(function(m){return m.to.r===r&&m.to.c===c;});
+      if(mv) applyMove(mv); else { hapticError(); showToast('Продолжайте взятие этой шашкой'); }
+      return;
+    }
+    if(selected){
+      var mv2=selectedMoves.find(function(m){return m.to.r===r&&m.to.c===c;});
+      if(mv2){ applyMove(mv2); return; }
+    }
+    var p=boardState[r][c];
+    if(p && owner(p)===turn){
+      var all=getAllMoves(turn);
+      var moves=all.filter(function(m){return m.from.r===r&&m.from.c===c;});
+      if(moves.length){ selected={r:r,c:c}; selectedMoves=moves; hapticLight(); renderAll(); }
+      else { hapticError(); showToast(hasCapture(turn)?'Взятие обязательно: выберите шашку, которая бьёт':'Эта шашка не может ходить'); }
+    } else if(selected){ selected=null; selectedMoves=[]; renderAll(); }
+  }
+
+  /* ===== Rendering ===== */
+  function renderAll(){ renderBoard(); renderScore(); renderStatus(); renderLog(); }
+  function renderBoard(){
+    var captures=getAllCaptures(turn);
+    var mustSet=new Set(captures.map(function(m){return key(m.from.r,m.from.c);}));
+    var targetMap=new Map(); if(selected) selectedMoves.forEach(function(m){targetMap.set(key(m.to.r,m.to.c),m);});
+    var pendingSet=new Set(pendingCaptures.map(function(p){return key(p.r,p.c);}));
+    var html='';
+    for(var di=0;di<64;di++){
+      var dr=Math.floor(di/8), dc=di%8, r=flipped?7-dr:dr, c=flipped?7-dc:dc;
+      var isDark=(r+c)%2===1, p=boardState[r][c];
+      var isSel=!!(selected&&selected.r===r&&selected.c===c), target=targetMap.get(key(r,c));
+      var isLast=!!(lastMove&&((lastMove.from.r===r&&lastMove.from.c===c)||(lastMove.to.r===r&&lastMove.to.c===c)));
+      var isMust=mustSet.has(key(r,c))&&!lockedPiece&&!gameOver, isPending=pendingSet.has(key(r,c));
+      var cls='cell '+(isDark?'cell-dark':'cell-light'); if(isSel) cls+=' cell-selected'; if(isLast) cls+=' cell-last';
+      var inner='';
+      if(dc===0) inner+='<span class="coord coord-rank">'+(8-r)+'</span>';
+      if(dr===7) inner+='<span class="coord coord-file">'+FILES[c]+'</span>';
+      if(p){
+        var color=owner(p), king=isKing(p);
+        var pc='piece '+(color==='w'?'piece-white':'piece-black')+(king?' piece-king':'')+(isSel?' piece-selected':'')+(isMust?' piece-must':'')+(isPending?' piece-pending':'');
+        inner+='<div class="'+pc+'">'+(king?'<span class="crown">'+CROWN_SVG+'</span>':'')+'<span class="piece-ring"></span></div>';
+      }
+      if(target) inner+=target.captured?'<span class="hint hint-capture"></span>':'<span class="hint hint-move"></span>';
+      html+='<button type="button" class="'+cls+'" data-r="'+r+'" data-c="'+c+'" aria-label="'+sq(r,c)+'">'+inner+'</button>';
+    }
+    boardEl.innerHTML=html;
+  }
+  function renderScore(){
+    whiteLeftEl.textContent=countPieces('w'); blackLeftEl.textContent=countPieces('b');
+    capWEl.textContent=capturedByWhite; capBEl.textContent=capturedByBlack;
+    cardWhite.classList.toggle('active',turn==='w'&&!gameOver);
+    cardBlack.classList.toggle('active',turn==='b'&&!gameOver);
+    document.getElementById('whiteSub').textContent = onlineMode ? (myColor==='w'?'Вы':'Соперник') : 'Игрок 1';
+    document.getElementById('blackSub').textContent = onlineMode ? (myColor==='b'?'Вы':'Соперник') : 'Игрок 2';
+    var dotsW='',dotsB=''; for(var i=0;i<capturedByWhite;i++) dotsW+='<span class="captured-dot b"></span>'; for(var j=0;j<capturedByBlack;j++) dotsB+='<span class="captured-dot w"></span>';
+    capWDots.innerHTML=dotsW; capBDots.innerHTML=dotsB;
+    undoBtn.disabled=historyStack.length===0;
+  }
+  function renderStatus(){
+    statusBar.classList.remove('danger','success');
+    if(gameOver){
+      statusBar.classList.add('success'); statusTitle.textContent=winner==='w'?'Победа белых!':'Победа чёрных!';
+      statusSub.textContent='Партия завершена. Поделитесь результатом или начните заново.';
+      statusIcon.innerHTML='<i data-lucide="trophy" class="w-5 h-5"></i>';
+    } else if(lockedPiece){
+      statusBar.classList.add('danger'); statusTitle.textContent='Серийное взятие!';
+      statusSub.textContent='Продолжайте бить той же шашкой — ход не переходит.';
+      statusIcon.innerHTML='<i data-lucide="zap" class="w-5 h-5"></i>';
+    } else if(hasCapture(turn)){
+      statusBar.classList.add('danger'); statusTitle.textContent=turn==='w'?'Ход белых — взятие обязательно!':'Ход чёрных — взятие обязательно!';
+      statusSub.textContent='Выберите шашку с красной подсветкой.';
+      statusIcon.innerHTML='<i data-lucide="zap" class="w-5 h-5"></i>';
+    } else {
+      statusTitle.textContent=turn==='w'?'Ход белых':'Ход чёрных';
+      statusSub.textContent= onlineMode ? (turn===myColor ? 'Ваш ход — выберите шашку' : 'Ход соперника — подождите') : (selected?'Выберите клетку для хода':'Выберите шашку');
+      statusIcon.innerHTML='<i data-lucide="hand" class="w-5 h-5"></i>';
+    }
+    if(window.lucide) try{ lucide.createIcons(); }catch(e){}
+  }
+  function renderLog(){
+    if(!moveLog.length){ moveLogEl.innerHTML='<span class="text-[12px] hint-color font-semibold">Пока пусто</span>'; return; }
+    moveLogEl.innerHTML=moveLog.map(function(m){return '<span class="move-chip">'+m+'</span>';}).join('');
+    moveLogEl.scrollLeft=moveLogEl.scrollWidth;
+  }
+  function renderConnection(state){
+    if(state) connState=state;
+    connDot.className='conn-dot';
+    if(connState==='connected'){
+      if(opponentOnline){ connDot.classList.add('online'); connText.textContent='Соперник в сети'; }
+      else { connDot.classList.add('waiting'); connText.textContent='Ожидание соперника...'; }
+    } else if(connState==='connecting'){ connDot.classList.add('waiting'); connText.textContent='Подключение к брокеру...'; }
+    else if(connState==='error'){ connDot.classList.add('offline'); connText.textContent='Ошибка подключения к MQTT'; }
+    else { connDot.classList.add('offline'); connText.textContent='Нет подключения к брокеру'; }
+  }
+
+  /* ===== Persistence ===== */
+  function saveGame(){
+    try{ localStorage.setItem(SAVE_KEY, JSON.stringify({boardState:boardState,turn:turn,capturedByWhite:capturedByWhite,capturedByBlack:capturedByBlack,pendingCaptures:pendingCaptures,lockedPiece:lockedPiece,lastMove:lastMove,moveLog:moveLog,gameOver:gameOver,winner:winner,flipped:flipped,onlineMode:onlineMode,roomCode:roomCode,myColor:myColor})); }catch(e){}
+  }
+  function loadGame(){
+    try{
+      var raw=localStorage.getItem(SAVE_KEY); if(!raw) return false;
+      var s=JSON.parse(raw); if(!s.boardState||!Array.isArray(s.boardState)||s.boardState.length!==8) return false;
+      boardState=s.boardState; turn=s.turn||'w'; capturedByWhite=s.capturedByWhite||0; capturedByBlack=s.capturedByBlack||0;
+      pendingCaptures=s.pendingCaptures||[]; lockedPiece=s.lockedPiece||null; lastMove=s.lastMove||null; moveLog=s.moveLog||[];
+      gameOver=!!s.gameOver; winner=s.winner||null; flipped=!!s.flipped;
+      onlineMode=!!s.onlineMode; roomCode=s.roomCode||null; myColor=s.myColor||null;
+      historyStack=[];
+      if(lockedPiece){ selected={r:lockedPiece.r,c:lockedPiece.c}; selectedMoves=getCaptureMovesForPiece(lockedPiece.r,lockedPiece.c,new Set(pendingCaptures.map(function(p){return key(p.r,p.c);}))); }
+      else { selected=null; selectedMoves=[]; }
+      return true;
+    }catch(e){ return false; }
+  }
+
+  /* ===== MQTT Online ===== */
+  function myPresenceTopic(){ return myColor==='w'?presenceTopicW:presenceTopicB; }
+  function oppPresenceTopic(){ return myColor==='w'?presenceTopicB:presenceTopicW; }
+
+  function publishPresence(online){
+    if(!client||!client.connected||!onlineMode) return;
+    var payload={type:'presence',color:myColor,senderId:clientId,online:online!==false,ts:Date.now()};
+    try{ client.publish(myPresenceTopic(), JSON.stringify(payload), {retain:true,qos:0}); }catch(e){}
+  }
+  function publishState(){
+    if(!client||!client.connected||!onlineMode||!stateTopic) return;
+    var payload={type:'state',senderId:clientId,ts:Date.now(),boardState:boardState,turn:turn,capturedByWhite:capturedByWhite,capturedByBlack:capturedByBlack,pendingCaptures:pendingCaptures,lockedPiece:lockedPiece,lastMove:lastMove,moveLog:moveLog,gameOver:gameOver,winner:winner};
+    try{ client.publish(stateTopic, JSON.stringify(payload), {retain:true,qos:0}); }catch(e){}
+  }
+  function applyRemoteState(data){
+    if(!data||!data.boardState) return;
+    var wasGameOver=gameOver;
+    boardState=data.boardState; turn=data.turn||'w'; capturedByWhite=data.capturedByWhite||0; capturedByBlack=data.capturedByBlack||0;
+    pendingCaptures=data.pendingCaptures||[]; lockedPiece=data.lockedPiece||null; lastMove=data.lastMove||null;
+    moveLog=data.moveLog||[]; gameOver=!!data.gameOver; winner=data.winner||null;
+    historyStack=[];
+    if(lockedPiece && owner(boardState[lockedPiece.r][lockedPiece.c])===myColor){
+      selected={r:lockedPiece.r,c:lockedPiece.c};
+      selectedMoves=getCaptureMovesForPiece(lockedPiece.r,lockedPiece.c,new Set(pendingCaptures.map(function(p){return key(p.r,p.c);})));
+    } else { selected=null; selectedMoves=[]; }
+    saveGame(); renderAll(); hapticLight();
+    if(!wasGameOver) showToast('Ход соперника');
+    if(gameOver && !wasGameOver) setTimeout(showGameOver,400);
+  }
+  function startPresenceTimers(){
+    if(presenceTimer) clearInterval(presenceTimer);
+    if(presenceCheckTimer) clearInterval(presenceCheckTimer);
+    presenceTimer=setInterval(function(){ publishPresence(true); },5000);
+    presenceCheckTimer=setInterval(function(){
+      if(opponentOnline && Date.now()-lastPresenceTs>15000){ opponentOnline=false; renderConnection(); }
+    },3000);
+  }
+  function stopPresenceTimers(){
+    if(presenceTimer) clearInterval(presenceTimer);
+    if(presenceCheckTimer) clearInterval(presenceCheckTimer);
+    presenceTimer=null; presenceCheckTimer=null;
+  }
+
+  function connectMQTT(code,color){
+    roomCode=code; myColor=color; onlineMode=true;
+    var base='tg-checkers-room-'+code;
+    stateTopic=base+'/state'; presenceTopicW=base+'/presence/w'; presenceTopicB=base+'/presence/b';
+    clientId='tg-checkers-'+Math.random().toString(36).slice(2,10);
+    firstConnect=true; opponentOnline=false; lastPresenceTs=0;
+    renderConnection('connecting');
+
+    if(typeof mqtt==='undefined'){
+      renderConnection('error'); showToast('MQTT.js не загрузился. Проверьте интернет и обновите страницу.');
+      return;
+    }
+    try{ if(client) client.end(true); }catch(e){}
+    var willPayload=JSON.stringify({type:'presence',color:color,senderId:clientId,online:false,ts:Date.now()});
+    client=mqtt.connect(BROKER_URL,{
+      clientId:clientId, clean:true, reconnectPeriod:2000, connectTimeout:10000,
+      will:{topic:color==='w'?presenceTopicW:presenceTopicB, payload:willPayload, qos:0, retain:true}
+    });
+    client.on('connect',function(){
+      renderConnection('connected');
+      client.subscribe([stateTopic,presenceTopicW,presenceTopicB],{qos:0},function(err){ if(err) console.error(err); });
+      publishPresence(true);
+      if(firstConnect){
+        firstConnect=false;
+        if(color==='w') publishState(); // creator publishes initial retained state
+      }
+      startPresenceTimers();
+    });
+    client.on('message',function(topic,message){
+      try{
+        var data=JSON.parse(message.toString());
+        if(!data||data.senderId===clientId) return;
+        if(topic===stateTopic && data.type==='state'){ applyRemoteState(data); }
+        else if(topic===oppPresenceTopic() && data.type==='presence' && data.color===opponent(myColor)){
+          if(data.online){ opponentOnline=true; lastPresenceTs=Date.now(); } else { opponentOnline=false; }
+          renderConnection('connected');
+        }
+      }catch(e){}
+    });
+    client.on('offline',function(){ renderConnection('offline'); });
+    client.on('close',function(){ renderConnection('offline'); });
+    client.on('reconnect',function(){ renderConnection('connecting'); });
+    client.on('error',function(err){ console.error(err); renderConnection('error'); });
+  }
+  function disconnectMQTT(){
+    stopPresenceTimers();
+    if(client){ try{ publishPresence(false); }catch(e){} try{ client.end(true); }catch(e){} client=null; }
+    opponentOnline=false; renderConnection('offline');
+  }
+
+  /* ===== Room / Lobby flow ===== */
+  function showLobby(){ lobbyEl.classList.remove('hidden'); gameSectionEl.classList.add('hidden'); }
+  function showGameSection(){ lobbyEl.classList.add('hidden'); gameSectionEl.classList.remove('hidden'); }
+
+  function enterRoom(code,color){
+    code=normalizeCode(code); if(!code){ showToast('Введите 4-значный код комнаты'); return; }
+    onlineMode=true; myColor=color; roomCode=code;
+    flipped=(color==='b'); // black sees board from his side
+    showGameSection();
+    roomBarEl.classList.remove('hidden');
+    roomCodeLabel.textContent=code;
+    myColorLabel.textContent=color==='w'?'Белые':'Чёрные';
+    footerHint.textContent='Ходы передаются через MQTT (retain: true). Не закрывайте вкладку во время партии.';
+    document.getElementById('confirmText').textContent='Текущая партия будет сброшена у обоих игроков, все шашки вернутся на стартовые позиции.';
+    initGame(); // placeholder; for joiner it will be overwritten by retained state
+    connectMQTT(code,color);
+    saveGame();
+  }
+  function enterOffline(){
+    onlineMode=false; myColor=null; roomCode=null; flipped=false;
+    showGameSection();
+    roomBarEl.classList.add('hidden');
+    footerHint.textContent='Играйте вдвоём на одном устройстве: после хода передайте телефон сопернику.';
+    document.getElementById('confirmText').textContent='Текущая партия будет сброшена, все шашки вернутся на стартовые позиции.';
+    initGame();
+  }
+  function leaveRoom(){
+    disconnectMQTT();
+    onlineMode=false; myColor=null; roomCode=null; opponentOnline=false;
+    try{ localStorage.removeItem(SAVE_KEY); }catch(e){}
+    showLobby(); showToast('Вы покинули комнату');
+  }
+
+  function buildInviteLink(){
+    if(BOT_USERNAME && BOT_USERNAME!=='YOUR_BOT_USERNAME'){
+      return 'https://t.me/'+BOT_USERNAME+'?startapp='+roomCode;
+    }
+    try{
+      var url=new URL(location.href); url.searchParams.set('room',roomCode); return url.toString();
+    }catch(e){ return location.href.split('?')[0]+'?room='+roomCode; }
+  }
+  function sendInvite(){
+    if(!roomCode){ showToast('Сначала создайте или откройте комнату'); return; }
+    var link=buildInviteLink();
+    var text='Играем в русские шашки! Входи в комнату '+roomCode+' за чёрных: '+link;
+    if(tg && typeof tg.switchInlineQuery==='function'){
+      try{ tg.switchInlineQuery(text,true); showToast('Выберите чат для отправки приглашения'); return; }catch(e){}
+    }
+    if(tg && typeof tg.openTelegramLink==='function' && BOT_USERNAME!=='YOUR_BOT_USERNAME'){
+      try{ tg.openTelegramLink(link); return; }catch(e){}
+    }
+    copyToClipboard(link,'Ссылка-приглашение скопирована');
+  }
+  function shareResult(){
+    var wLeft=countPieces('w'), bLeft=countPieces('b');
+    var text='Русские шашки — результат партии'+(onlineMode&&roomCode?' (комната '+roomCode+')':'')+':\n'+
+      'Белые: на доске '+wLeft+', сбито чёрных: '+capturedByWhite+'\n'+
+      'Чёрные: на доске '+bLeft+', сбито белых: '+capturedByBlack+'\n'+
+      (gameOver?('Победили '+(winner==='w'?'белые':'чёрные')+'!'):('Сейчас ходят '+(turn==='w'?'белые':'чёрные')+'.'))+
+      '\nХодов сыграно: '+moveLog.length;
+    if(tg && typeof tg.switchInlineQuery==='function'){ try{ tg.switchInlineQuery(text,true); showToast('Выберите чат для отправки'); return; }catch(e){} }
+    if(tg && typeof tg.sendData==='function'){ try{ tg.sendData(text); showToast('Результат отправлен боту'); return; }catch(e){} }
+    var shareUrl='https://t.me/share/url?url='+encodeURIComponent(location.href)+'&text='+encodeURIComponent(text);
+    if(navigator.share){ navigator.share({title:'Русские шашки',text:text,url:location.href}).catch(function(){ window.open(shareUrl,'_blank'); }); }
+    else window.open(shareUrl,'_blank');
+  }
+
+  /* ===== Modals ===== */
+  function openModal(id){ document.getElementById(id).classList.remove('hidden'); }
+  function closeModal(id){ document.getElementById(id).classList.add('hidden'); }
+  function showGameOver(){
+    if(!gameOver) return;
+    document.getElementById('winnerTitle').textContent=winner==='w'?'Победа белых!':'Победа чёрных!';
+    document.getElementById('winnerSub').textContent='Белые сбили '+capturedByWhite+' • Чёрные сбили '+capturedByBlack+' • Ходов: '+moveLog.length;
+    document.getElementById('finalWhite').textContent=countPieces('w');
+    document.getElementById('finalBlack').textContent=countPieces('b');
+    openModal('gameOverModal');
+  }
+
+  /* ===== Events ===== */
+  boardEl.addEventListener('click',function(e){ var btn=e.target.closest('[data-r]'); if(!btn) return; onCellClick(parseInt(btn.dataset.r,10),parseInt(btn.dataset.c,10)); });
+
+  document.getElementById('createBtn').addEventListener('click',function(){
+    var code=generateCode(); hapticMedium();
+    enterRoom(code,'w');
+    showToast('Комната '+code+' создана. Вы — белые. Отправьте приглашение сопернику!');
+  });
+  document.getElementById('joinBtn').addEventListener('click',function(){
+    var code=normalizeCode(joinCodeInput.value);
+    if(!code){ hapticError(); showToast('Введите 4-значный код, например 1234'); return; }
+    hapticMedium(); enterRoom(code,'b');
+    showToast('Вход в комнату '+code+' за чёрных');
+  });
+  joinCodeInput.addEventListener('keydown',function(e){ if(e.key==='Enter') document.getElementById('joinBtn').click(); });
+  joinCodeInput.addEventListener('input',function(){ this.value=this.value.replace(/\D/g,'').slice(0,4); });
+  document.getElementById('offlineBtn').addEventListener('click',function(){ hapticLight(); enterOffline(); });
+
+  document.getElementById('inviteBtn').addEventListener('click',sendInvite);
+  document.getElementById('copyCodeBtn').addEventListener('click',function(){ if(roomCode) copyToClipboard(roomCode,'Код комнаты '+roomCode+' скопирован'); });
+  document.getElementById('leaveBtn').addEventListener('click',leaveRoom);
+
+  document.getElementById('restartBtn').addEventListener('click',function(){ hapticLight(); openModal('confirmModal'); });
+  document.getElementById('confirmCancel').addEventListener('click',function(){ closeModal('confirmModal'); });
+  document.getElementById('confirmOk').addEventListener('click',function(){
+    closeModal('confirmModal'); closeModal('gameOverModal');
+    initGame(); publishState(); hapticMedium();
+    showToast(onlineMode?'Новая партия отправлена сопернику':'Новая партия началась');
+  });
+  document.getElementById('shareBtn').addEventListener('click',shareResult);
+  document.getElementById('overShare').addEventListener('click',shareResult);
+  document.getElementById('overRestart').addEventListener('click',function(){ closeModal('gameOverModal'); initGame(); publishState(); });
+  undoBtn.addEventListener('click',undo);
+  function toggleFlip(){ flipped=!flipped; saveGame(); renderAll(); hapticLight(); }
+  document.getElementById('flipBtn').addEventListener('click',toggleFlip);
+  document.getElementById('flipBtn2').addEventListener('click',toggleFlip);
+  document.getElementById('rulesBtn').addEventListener('click',function(){ openModal('rulesModal'); });
+  document.getElementById('rulesClose').addEventListener('click',function(){ closeModal('rulesModal'); });
+  document.getElementById('rulesOk').addEventListener('click',function(){ closeModal('rulesModal'); });
+  ['confirmModal','gameOverModal','rulesModal'].forEach(function(id){ document.getElementById(id).addEventListener('click',function(e){ if(e.target===this) closeModal(id); }); });
+
+  /* ===== Init ===== */
+  (function init(){
+    var startCode=normalizeCode(getStartParam());
+    if(startCode){
+      // Opened via https://t.me/<bot>?startapp=XXXX — auto-join as black
+      enterRoom(startCode,'b');
+      showToast('Вход в комнату '+startCode+' за чёрных');
+    } else if(loadGame()){
+      if(onlineMode && roomCode && myColor){
+        // Rejoin saved room; retained state on broker will restore the board
+        showGameSection();
+        roomBarEl.classList.remove('hidden');
+        roomCodeLabel.textContent=roomCode;
+        myColorLabel.textContent=myColor==='w'?'Белые':'Чёрные';
+        flipped=(myColor==='b');
+        footerHint.textContent='Ходы передаются через MQTT (retain: true). Не закрывайте вкладку во время партии.';
+        renderAll();
+        connectMQTT(roomCode,myColor);
+      } else {
+        showGameSection();
+        roomBarEl.classList.add('hidden');
+        footerHint.textContent='Играйте вдвоём на одном устройстве: после хода передайте телефон сопернику.';
+        renderAll();
+      }
+    } else {
+      showLobby();
+    }
+    if(window.lucide) try{ lucide.createIcons(); }catch(e){}
+  })();
+})();
+</script>
+</body>
+</html>
